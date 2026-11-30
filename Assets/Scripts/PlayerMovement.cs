@@ -28,6 +28,8 @@ public class PlayerMovement : MonoBehaviour
     [Header("Footsteps")]
     [SerializeField] private float walkFootstepInterval = 0.5f;
     [SerializeField] private float runFootstepInterval = 0.3f;
+    [SerializeField] private float crouchFootstepInterval = 0.8f;
+
 
     private float footstepTimer;
 
@@ -293,7 +295,6 @@ public class PlayerMovement : MonoBehaviour
 
     void HandleFootsteps()
     {
-        // Do not play footsteps if controls are disabled
         if (!canMove)
         {
             footstepTimer = 0f;
@@ -321,11 +322,23 @@ public class PlayerMovement : MonoBehaviour
 
         bool isRunning =
             Input.GetKey(KeyCode.LeftShift) &&
-            currentStamina > 0f;
+            currentStamina > 0f &&
+            !IsCrouching;
 
-        float interval = isRunning
-            ? runFootstepInterval
-            : walkFootstepInterval;
+        float interval;
+
+        if (IsCrouching)
+        {
+            interval = crouchFootstepInterval;
+        }
+        else if (isRunning)
+        {
+            interval = runFootstepInterval;
+        }
+        else
+        {
+            interval = walkFootstepInterval;
+        }
 
         footstepTimer += Time.deltaTime;
 
