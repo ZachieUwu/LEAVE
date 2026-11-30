@@ -1,4 +1,3 @@
-
 using UnityEngine;
 using UnityEngine.AI;
 using Unity.Cinemachine;
@@ -9,7 +8,8 @@ public class MonsterMove : MonoBehaviour
     {
         Patrol,
         Alert,
-        Attack
+        Attack,
+        Search
     }
 
     [Header("State")]
@@ -21,15 +21,27 @@ public class MonsterMove : MonoBehaviour
     public Transform[] PatrolPoints;
     public Animator Animator;
 
-    [SerializeField] private Chase chase;
-
     [Header("Movement Speeds")]
     [SerializeField] private float PatrolSpeed = 1.5f;
+    [SerializeField] private float SearchSpeed = 2.5f;
     [SerializeField] private float AttackSpeed = 4.5f;
+
+    [Header("Footsteps")]
+    [SerializeField] private float footstepInterval = 0.4f;
+    [SerializeField] private float minFootstepSpeed = 0.1f;
+
+    private float footstepTimer;
 
     [Header("Detection")]
     [SerializeField] private float AlertDuration = 2f;
     [SerializeField] private float LostNpcDuration = 5f;
+    [SerializeField] private float AlertTurnSpeed = 6f;
+    [SerializeField] private float HearingRadius = 4f;
+
+    [Header("Search")]
+    [SerializeField] private float SearchDuration = 8f;
+    [SerializeField] private float SearchRadius = 6f;
+    [SerializeField] private float SearchPauseTime = 1f;
 
     [Header("Field Of View")]
     [SerializeField] private float FieldOfView = 120f;
@@ -53,19 +65,29 @@ public class MonsterMove : MonoBehaviour
     [SerializeField] private float minShakeForce = 0.05f;
     [SerializeField] private float maxShakeForce = 0.4f;
 
+    // Hearing radius is multiplied by this while the player is crouching.
+    [SerializeField] private float CrouchHearingMultiplier = 0.25f;
+    private PlayerMovement playerMovement;
+
+    //Press F1 in play mode to toggle.
+    [SerializeField] private bool showStateLabel = true;
+
     private float shakeTimer;
     private float alertTimer;
     private float lostNpcTimer;
+    private float searchTimer;
+    private float searchWaitTimer;
 
     private int currentPatrolIndex;
     private bool monsterStopped;
+    private bool seenDuringAlert;
 
     private Vector3 lastKnownPlayerPosition;
+    private GUIStyle stateLabelStyle;
 
     void Start()
     {
-        if (chase == null)
-            chase = FindAnyObjectByType<Chase>();
+        playerMovement = Npc.GetComponentInParent<PlayerMovement>();
 
         if (Agent == null)
             Agent = GetComponent<NavMeshAgent>();
@@ -97,7 +119,13 @@ public class MonsterMove : MonoBehaviour
 
     void Update()
     {
+        if (Input.GetKeyDown(KeyCode.F1))
+            showStateLabel = !showStateLabel;
+
         if (Npc == null || Agent == null || monsterStopped)
+            return;
+
+        if (!Agent.isOnNavMesh)
             return;
 
         float distanceToNpc = GetPlayerDistance();
@@ -115,11 +143,18 @@ public class MonsterMove : MonoBehaviour
             case MonsterState.Attack:
                 Attack();
                 break;
+
+            case MonsterState.Search:
+                Search();
+                break;
         }
 
         UpdateAnimation();
         UpdateChaseShake(distanceToNpc);
+        UpdateFootsteps();
     }
+
+    // Sensing
 
     float GetPlayerDistance()
     {
@@ -175,6 +210,28 @@ public class MonsterMove : MonoBehaviour
                hit.transform.IsChildOf(Npc);
     }
 
+    bool CanHearPlayer()
+    {
+        if (Mathf.Abs(Npc.position.y - transform.position.y) > 3f)
+            return false;
+
+        float radius = HearingRadius;
+
+        if (playerMovement != null && playerMovement.IsCrouching)
+            radius *= CrouchHearingMultiplier;
+
+        return GetPlayerDistance() <= radius;
+    }
+
+    bool HasArrived()
+    {
+        return !Agent.pathPending &&
+               (!Agent.hasPath ||
+                Agent.remainingDistance <= Agent.stoppingDistance + 0.2f);
+    }
+
+    // States
+
     void Patrol()
     {
         Agent.isStopped = false;
@@ -182,8 +239,7 @@ public class MonsterMove : MonoBehaviour
 
         if (PatrolPoints != null &&
             PatrolPoints.Length > 0 &&
-            !Agent.pathPending &&
-            Agent.remainingDistance <= Agent.stoppingDistance + 0.1f)
+            HasArrived())
         {
             currentPatrolIndex =
                 (currentPatrolIndex + 1) % PatrolPoints.Length;
@@ -191,10 +247,15 @@ public class MonsterMove : MonoBehaviour
             GetToPoint();
         }
 
-        if (CanSeePlayer())
+        bool sees = CanSeePlayer();
+
+        if (sees || CanHearPlayer())
         {
             lastKnownPlayerPosition = Npc.position;
             ChangeState(MonsterState.Alert);
+
+            // Set after ChangeState, which resets the flag
+            seenDuringAlert = sees;
         }
     }
 
@@ -202,26 +263,27 @@ public class MonsterMove : MonoBehaviour
     {
         Agent.isStopped = true;
 
+        FaceTowards(lastKnownPlayerPosition);
+
         if (CanSeePlayer())
         {
             lastKnownPlayerPosition = Npc.position;
-            lostNpcTimer = 0f;
-
-            alertTimer += Time.deltaTime;
-
-            if (alertTimer >= AlertDuration)
-            {
-                ChangeState(MonsterState.Attack);
-            }
+            seenDuringAlert = true;
         }
-        else
+        else if (CanHearPlayer())
         {
-            lostNpcTimer += Time.deltaTime;
+            // Keep turning toward the noise
+            lastKnownPlayerPosition = Npc.position;
+        }
 
-            if (lostNpcTimer >= LostNpcDuration)
-            {
-                ChangeState(MonsterState.Patrol);
-            }
+        alertTimer += Time.deltaTime;
+
+        if (alertTimer >= AlertDuration)
+        {
+            // Saw you at any point: chase. Only heard you: go and look.
+            ChangeState(seenDuringAlert
+                ? MonsterState.Attack
+                : MonsterState.Search);
         }
     }
 
@@ -234,19 +296,88 @@ public class MonsterMove : MonoBehaviour
         {
             lastKnownPlayerPosition = Npc.position;
             lostNpcTimer = 0f;
-        }
-        else
-        {
-            lostNpcTimer += Time.deltaTime;
 
-            if (lostNpcTimer >= LostNpcDuration)
+            Agent.SetDestination(lastKnownPlayerPosition);
+            return;
+        }
+
+        // Lost sight: run to where the player was last seen, then search
+        lostNpcTimer += Time.deltaTime;
+
+        if (lostNpcTimer >= LostNpcDuration || HasArrived())
+            ChangeState(MonsterState.Search);
+    }
+
+    void Search()
+    {
+        Agent.isStopped = false;
+        Agent.speed = AttackSpeed;
+
+        if (CanSeePlayer())
+        {
+            lastKnownPlayerPosition = Npc.position;
+            ChangeState(MonsterState.Attack);
+            return;
+        }
+
+        // Hears you nearby: head toward the noise
+        if (CanHearPlayer())
+        {
+            lastKnownPlayerPosition = Npc.position;
+            Agent.SetDestination(lastKnownPlayerPosition);
+        }
+
+        searchTimer += Time.deltaTime;
+
+        if (searchTimer >= SearchDuration)
+        {
+            ChangeState(MonsterState.Patrol);
+            return;
+        }
+
+        if (!HasArrived())
+            return;
+
+        // Arrived: look around for a moment, then check somewhere nearby
+        searchWaitTimer += Time.deltaTime;
+
+        if (searchWaitTimer < SearchPauseTime)
+            return;
+
+        searchWaitTimer = 0f;
+        PickSearchPoint();
+    }
+
+    void PickSearchPoint()
+    {
+        for (int i = 0; i < 5; i++)
+        {
+            Vector2 offset = Random.insideUnitCircle * SearchRadius;
+
+            Vector3 candidate = lastKnownPlayerPosition +
+                                new Vector3(offset.x, 0f, offset.y);
+
+            if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 2f, NavMesh.AllAreas))
             {
-                ChangeState(MonsterState.Patrol);
+                Agent.SetDestination(hit.position);
                 return;
             }
         }
+    }
 
-        Agent.SetDestination(lastKnownPlayerPosition);
+    void FaceTowards(Vector3 target)
+    {
+        Vector3 direction = target - transform.position;
+        direction.y = 0f;
+
+        if (direction.sqrMagnitude < 0.01f)
+            return;
+
+        transform.rotation = Quaternion.Slerp(
+            transform.rotation,
+            Quaternion.LookRotation(direction),
+            AlertTurnSpeed * Time.deltaTime
+        );
     }
 
     void ChangeState(MonsterState newState)
@@ -258,7 +389,10 @@ public class MonsterMove : MonoBehaviour
 
         alertTimer = 0f;
         lostNpcTimer = 0f;
+        searchTimer = 0f;
+        searchWaitTimer = 0f;
         shakeTimer = 0f;
+        seenDuringAlert = false;
 
         switch (CurrentState)
         {
@@ -266,9 +400,6 @@ public class MonsterMove : MonoBehaviour
 
                 Agent.speed = PatrolSpeed;
                 Agent.isStopped = false;
-
-                if (chase != null)
-                    chase.FadeOutAmbience();
 
                 GetToPoint();
 
@@ -279,11 +410,6 @@ public class MonsterMove : MonoBehaviour
                 Agent.isStopped = true;
                 Agent.ResetPath();
 
-                SoundEffectManager.PlaySound("Alert");
-
-                if (chase != null)
-                    chase.FadeOutAmbience();
-
                 break;
 
             case MonsterState.Attack:
@@ -291,22 +417,87 @@ public class MonsterMove : MonoBehaviour
                 Agent.speed = AttackSpeed;
                 Agent.isStopped = false;
 
-                SoundEffectManager.PlaySound("MonsterScream");
-
-                if (chase != null)
-                    chase.FadeInAmbience();
-                else
-                    Debug.LogWarning(
-                        "MonsterMove: Chase reference is missing!"
-                    );
-
                 Agent.SetDestination(Npc.position);
+
+                break;
+
+            case MonsterState.Search:
+
+                Agent.speed = AttackSpeed;
+                Agent.isStopped = false;
+
+                Agent.SetDestination(lastKnownPlayerPosition);
 
                 break;
         }
 
         Debug.Log("Monster State: " + CurrentState);
     }
+
+    // Public API
+
+    public void HearNoise(Vector3 position, float hearingDistance = 20f)
+    {
+        Debug.Log("HearNoise called at " + position);
+
+        if (monsterStopped || Agent == null || !Agent.isOnNavMesh)
+        {
+            Debug.Log("HearNoise ignored: monster stopped or not on the NavMesh");
+            return;
+        }
+
+        if (CurrentState == MonsterState.Attack)
+        {
+            Debug.Log("HearNoise ignored: monster is already attacking");
+            return;
+        }
+
+        Vector3 monsterPosition = transform.position;
+        Vector3 noisePosition = position;
+
+        monsterPosition.y = 0f;
+        noisePosition.y = 0f;
+
+        float distance = Vector3.Distance(monsterPosition, noisePosition);
+
+        // 0 or less = the monster hears it from anywhere
+        if (hearingDistance > 0f && distance > hearingDistance)
+        {
+            Debug.Log("HearNoise ignored: too far (" + distance.ToString("F1") +
+                      "m, limit " + hearingDistance + "m)");
+            return;
+        }
+
+        lastKnownPlayerPosition = position;
+
+        if (CurrentState == MonsterState.Search)
+        {
+            searchTimer = 0f;
+            Agent.SetDestination(position);
+        }
+        else
+        {
+            ChangeState(MonsterState.Search);
+        }
+    }
+
+    public void StopMonster()
+    {
+        monsterStopped = true;
+
+        if (Agent != null)
+        {
+            Agent.isStopped = true;
+            Agent.ResetPath();
+        }
+
+        if (Animator != null)
+            Animator.speed = 0f;
+
+        enabled = false;
+    }
+
+    // Animation / camera shake / footsteps
 
     void UpdateAnimation()
     {
@@ -375,6 +566,32 @@ public class MonsterMove : MonoBehaviour
         }
     }
 
+    void UpdateFootsteps()
+    {
+        // Steps are heard while hunting (chasing or searching), not on patrol
+        if (CurrentState != MonsterState.Attack &&
+            CurrentState != MonsterState.Search)
+        {
+            footstepTimer = 0f;
+            return;
+        }
+
+        if (Agent.velocity.magnitude < minFootstepSpeed)
+        {
+            footstepTimer = 0f;
+            return;
+        }
+
+        footstepTimer += Time.deltaTime;
+
+        if (footstepTimer >= footstepInterval)
+        {
+            footstepTimer = 0f;
+
+            SoundEffectManager.PlaySound("MonsterFootstep");
+        }
+    }
+
     void GetToPoint()
     {
         if (PatrolPoints == null || PatrolPoints.Length == 0)
@@ -388,21 +605,7 @@ public class MonsterMove : MonoBehaviour
         );
     }
 
-    public void StopMonster()
-    {
-        monsterStopped = true;
-
-        if (Agent != null)
-        {
-            Agent.isStopped = true;
-            Agent.ResetPath();
-        }
-
-        if (Animator != null)
-            Animator.speed = 0f;
-
-        enabled = false;
-    }
+    // Debug visuals
 
     void OnDrawGizmosSelected()
     {
@@ -425,5 +628,8 @@ public class MonsterMove : MonoBehaviour
             transform.position + Vector3.up * eyeHeight,
             rightBoundary * 10f
         );
+
+        Gizmos.color = Color.yellow;
+        Gizmos.DrawWireSphere(transform.position, HearingRadius);
     }
 }

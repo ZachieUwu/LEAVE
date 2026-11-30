@@ -59,10 +59,10 @@ MonoBehaviour:
     - line: '|   productName: LEAVE'
     - line: '|   defaultCursor: {instanceID: 0}'
     - line: '|   cursorHotspot: {x: 0, y: 0}'
-    - line: '|   m_SplashScreenBackgroundColor: {r: 0.09433961, g: 0.09433961, b:
-        0.09433961, a: 1}'
+    - line: '|   m_SplashScreenBackgroundColor: {r: 0.03773582, g: 0.018791623, b:
+        0.011213946, a: 1}'
     - line: '|   m_ShowUnitySplashScreen: 1'
-    - line: '|   m_ShowUnitySplashLogo: 0'
+    - line: '|   m_ShowUnitySplashLogo: 1'
     - line: '|   m_SplashScreenOverlayOpacity: 0'
     - line: '|   m_SplashScreenAnimation: 2'
     - line: '|   m_SplashScreenLogoStyle: 1'
@@ -84,8 +84,11 @@ MonoBehaviour:
     - line: '|     width: 1'
     - line: '|     height: 1'
     - line: '|   m_SplashScreenLogos:'
-    - line: '|   - logo: {fileID: -593229692924159552, guid: 7454dcaf707a6ec4c9dec377d0d1ae5b,
+    - line: '|   - logo: {fileID: 1440695619009414257, guid: 83a4bb6d48c7c8e4bb009c9694d735d5,
         type: 3}'
+    - line: '|     duration: 2'
+    - line: '|   - logo: {fileID: 10404, guid: 0000000000000000f000000000000000,
+        type: 0}'
     - line: '|     duration: 2'
     - line: '|   m_VirtualRealitySplashScreen: {instanceID: 0}'
     - line: '|   m_HolographicTrackingLossScreen: {instanceID: 0}'
@@ -194,7 +197,7 @@ MonoBehaviour:
     - line: '|   loadStoreDebugModeEnabled: 0'
     - line: '|   visionOSBundleVersion: 1.0'
     - line: '|   tvOSBundleVersion: 1.0'
-    - line: '|   bundleVersion: 0.2.0'
+    - line: '|   bundleVersion: 2.5'
     - line: '|   preloadedAssets:'
     - line: '|   - {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b,
         type: 3}'

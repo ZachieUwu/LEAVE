@@ -9,7 +9,10 @@ public class SoundEffectManager : MonoBehaviour
         Death,
         Exit,
         MonsterScream,
-        Button;
+        Jumpscare,
+        Button,
+        MonsterFootstep,
+        PlayerFootstep;
 
     static AudioSource audioSRC;
 
@@ -19,7 +22,10 @@ public class SoundEffectManager : MonoBehaviour
         Death = Resources.Load<AudioClip>("Death");
         Exit = Resources.Load<AudioClip>("Exit");
         MonsterScream = Resources.Load<AudioClip>("MonsterScream");
+        Jumpscare = Resources.Load<AudioClip>("Jumpscare");
         Button = Resources.Load<AudioClip>("Button");
+        MonsterFootstep = Resources.Load<AudioClip>("MonsterFootstep");
+        PlayerFootstep = Resources.Load<AudioClip>("PlayerFootstep");
 
         audioSRC = GetComponent<AudioSource>();
     }
@@ -44,8 +50,19 @@ public class SoundEffectManager : MonoBehaviour
                 audioSRC.PlayOneShot (MonsterScream);
             break;
 
+            case "Jumpscare":
+                audioSRC.PlayOneShot (Jumpscare);
+             break;
             case "Button":
                 audioSRC.PlayOneShot (Button);
+            break;
+
+            case "MonsterFootstep":
+                audioSRC.PlayOneShot(MonsterFootstep);
+            break;
+
+            case "PlayerFootstep":
+                audioSRC.PlayOneShot(PlayerFootstep);
             break;
         }
     }

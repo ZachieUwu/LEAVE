@@ -15,6 +15,22 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField] private float gravity = 10f;
     [SerializeField] private float defaultHeight = 2f;
 
+    [Header("Crouch")]
+    [SerializeField] private Transform cameraHeightTarget;
+    [SerializeField] private KeyCode crouchKey = KeyCode.C;
+    [SerializeField] private float crouchHeight = 1f;
+    [SerializeField] private float crouchSpeed = 2.5f;
+    [SerializeField] private float crouchTransitionSpeed = 4f;
+
+    public bool IsCrouching { get; private set; }
+    private float standingCameraY;
+
+    [Header("Footsteps")]
+    [SerializeField] private float walkFootstepInterval = 0.5f;
+    [SerializeField] private float runFootstepInterval = 0.3f;
+
+    private float footstepTimer;
+
     [Header("Mouse Look")]
     [SerializeField] private float lookSpeed = 2f;
     [SerializeField] private float lookXLimit = 45f;
@@ -46,6 +62,8 @@ public class PlayerMovement : MonoBehaviour
     public float CurrentStamina => currentStamina;
     public float MaxStamina => maxStamina;
 
+    private float ignoreLookUntil;
+
     void Start()
     {
         characterController = GetComponent<CharacterController>();
@@ -63,12 +81,23 @@ public class PlayerMovement : MonoBehaviour
             staminaSlider.maxValue = maxStamina;
             staminaSlider.value = currentStamina;
         }
+
+        characterController.height = defaultHeight;
+
+        if (cameraHeightTarget == null && playerCamera != null)
+            cameraHeightTarget = playerCamera.transform;
+
+        if (cameraHeightTarget != null)
+            standingCameraY = cameraHeightTarget.localPosition.y;
     }
 
     void Update()
     {
         HandleMovement();
+        HandleCrouchHeight();
         HandleStamina();
+        HandleFootsteps();
+
         UpdateStaminaUI();
         UpdateStaminaFade();
         HandleMouseLook();
@@ -77,6 +106,7 @@ public class PlayerMovement : MonoBehaviour
     public void SetControlEnabled(bool enabled)
     {
         canMove = enabled;
+        ignoreLookUntil = Time.unscaledTime + 0.3f;
 
         if (enabled)
         {
@@ -92,15 +122,18 @@ public class PlayerMovement : MonoBehaviour
 
     void HandleMovement()
     {
+        IsCrouching = canMove && Input.GetKey(crouchKey);
+
         Vector3 forward = transform.TransformDirection(Vector3.forward);
         Vector3 right = transform.TransformDirection(Vector3.right);
 
         bool isRunning =
             Input.GetKey(KeyCode.LeftShift) &&
             currentStamina > 0f &&
-            canMove;
+            canMove &&
+            !IsCrouching;
 
-        float currentSpeed = isRunning ? runSpeed : walkSpeed;
+        float currentSpeed = IsCrouching ? crouchSpeed : (isRunning ? runSpeed : walkSpeed);
 
         float curSpeedX = canMove
             ? currentSpeed * Input.GetAxis("Vertical")
@@ -113,8 +146,8 @@ public class PlayerMovement : MonoBehaviour
         float movementDirectionY = moveDirection.y;
 
         moveDirection = (forward * curSpeedX) + (right * curSpeedY);
-
-        if (Input.GetButton("Jump") && canMove &&
+        
+        if (Input.GetButton("Jump") && canMove && !IsCrouching &&
             characterController.isGrounded)
         {
             moveDirection.y = jumpPower;
@@ -128,12 +161,37 @@ public class PlayerMovement : MonoBehaviour
         {
             moveDirection.y -= gravity * Time.deltaTime;
         }
-        else
-        {
-            characterController.height = defaultHeight;
-        }
 
         characterController.Move(moveDirection * Time.deltaTime);
+    }
+
+    void HandleCrouchHeight()
+    {
+        float targetHeight = IsCrouching ? crouchHeight : defaultHeight;
+
+        float newHeight = Mathf.MoveTowards(
+            characterController.height,
+            targetHeight,
+            crouchTransitionSpeed * Time.deltaTime
+        );
+
+        float delta = newHeight - characterController.height;
+
+        if (Mathf.Abs(delta) > 0.0001f)
+        {
+            characterController.height = newHeight;
+
+            Vector3 center = characterController.center;
+            center.y += delta * 0.5f;
+            characterController.center = center;
+        }
+
+        if (cameraHeightTarget != null)
+        {
+            Vector3 camPos = cameraHeightTarget.localPosition;
+            camPos.y = standingCameraY - (defaultHeight - characterController.height);
+            cameraHeightTarget.localPosition = camPos;
+        }
     }
 
     void HandleStamina()
@@ -146,7 +204,8 @@ public class PlayerMovement : MonoBehaviour
             Input.GetKey(KeyCode.LeftShift) &&
             isMoving &&
             canMove &&
-            currentStamina > 0f;
+            currentStamina > 0f &&
+            !IsCrouching;
 
         if (isSprinting)
         {
@@ -203,8 +262,25 @@ public class PlayerMovement : MonoBehaviour
     {
         if (!canMove) return;
 
-        float mouseX = Input.GetAxis("Mouse X") * lookSpeed;
-        float mouseY = Input.GetAxis("Mouse Y") * lookSpeed;
+        if (Cursor.lockState != CursorLockMode.Locked)
+        {
+            if (Input.GetMouseButtonDown(0))
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+                Cursor.visible = false;
+            }
+            return;
+        }
+
+        if (Time.unscaledTime < ignoreLookUntil) return;
+
+        float rawX = Input.GetAxis("Mouse X");
+        float rawY = Input.GetAxis("Mouse Y");
+
+        if (Mathf.Abs(rawX) > 15f || Mathf.Abs(rawY) > 15f) return;
+
+        float mouseX = rawX * lookSpeed;
+        float mouseY = rawY * lookSpeed;
 
         rotationX -= mouseY;
         rotationX = Mathf.Clamp(rotationX, -lookXLimit, lookXLimit);
@@ -213,5 +289,51 @@ public class PlayerMovement : MonoBehaviour
             Quaternion.Euler(rotationX, 0f, 0f);
 
         transform.Rotate(Vector3.up * mouseX);
+    }
+
+    void HandleFootsteps()
+    {
+        // Do not play footsteps if controls are disabled
+        if (!canMove)
+        {
+            footstepTimer = 0f;
+            return;
+        }
+
+        if (!characterController.isGrounded)
+        {
+            footstepTimer = 0f;
+            return;
+        }
+
+        float horizontal = Input.GetAxis("Horizontal");
+        float vertical = Input.GetAxis("Vertical");
+
+        bool isMoving =
+            Mathf.Abs(horizontal) > 0.1f ||
+            Mathf.Abs(vertical) > 0.1f;
+
+        if (!isMoving)
+        {
+            footstepTimer = 0f;
+            return;
+        }
+
+        bool isRunning =
+            Input.GetKey(KeyCode.LeftShift) &&
+            currentStamina > 0f;
+
+        float interval = isRunning
+            ? runFootstepInterval
+            : walkFootstepInterval;
+
+        footstepTimer += Time.deltaTime;
+
+        if (footstepTimer >= interval)
+        {
+            footstepTimer = 0f;
+
+            SoundEffectManager.PlaySound("PlayerFootstep");
+        }
     }
 }
